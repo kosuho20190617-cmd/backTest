@@ -28,7 +28,7 @@
     .btn-pw-change { background-color: #555 !important; }
     .btn-log-view { background-color: #2980b9 !important; }
     .btn-edit-log-view { background-color: #d35400 !important; }
-    .btn-boss-manage { background-color: #8e44ad !important; display: none; }
+    .btn-boss-manage { background-color: #8e44ad !important; }
     
     .filter-box { display: flex; gap: 6px; margin: 8px 0 12px 0; justify-content: flex-start; align-items: center; padding: 0 4px; }
     .filter-box select { font-size: 12px; padding: 6px; margin-bottom: 0; width: auto; flex: 1; border-radius: 6px; border: 1px solid #ccc; background: #fff; }
@@ -222,7 +222,7 @@
   <div id="boss-manage-modal" class="modal">
     <div class="log-modal-content">
       <h3>👑 사장님 계정 관리</h3>
-      <p style="font-size: 11px; color: #666; margin-bottom: 5px;">새로운 사장님 계정을 추가하거나 관리합니다.</p>
+      <p style="font-size: 11px; color: #666; margin-bottom: 5px;">사장님 계정(아이디=이름)을 추가·수정·삭제합니다.</p>
       <div style="display: flex; gap: 5px; margin-bottom: 10px;">
         <input type="text" id="new-boss-name" placeholder="사장님 이름" style="margin:0; font-size:13px; padding:8px;">
         <input type="password" id="new-boss-pw" placeholder="비밀번호" style="margin:0; font-size:13px; padding:8px;">
@@ -252,8 +252,8 @@
       <p id="edit-boss-target-label" style="font-size: 12px; color: #666; margin-bottom: 10px;"></p>
       <label style="font-size: 11px; display:block; text-align:left; color:#555;">새로운 사장님 이름</label>
       <input type="text" id="edit-boss-name-input" placeholder="이름">
-      <label style="font-size: 11px; display:block; text-align:left; color:#555;">새로운 비밀번호 (변경시에만 입력)</label>
-      <input type="password" id="edit-boss-pw-input" placeholder="비밀번호">
+      <label style="font-size: 11px; display:block; text-align:left; color:#555;">새로운 비밀번호 (비워두면 기존 유지)</label>
+      <input type="password" id="edit-boss-pw-input" placeholder="변경할 때만 입력">
       <div class="modal-btns">
         <button class="btn-cancel" onclick="closeEditBossModal()">취소</button>
         <button class="btn-boss" onclick="saveEditedBoss()">저장</button>
@@ -338,6 +338,8 @@
     var currentEditBossName = null;
     var loggedInUser = "";
     var loggedInRole = "";
+    var loggedInId = "";
+    var loggedInPw = "";
     var rawDataCache = { records: [], monthlySummary: {} };
     
     var isFirstLoad = true;
@@ -356,11 +358,6 @@
         document.getElementById('admin-view').style.display = 'block';
         document.getElementById('admin-title').innerText = '👑 ' + loggedInUser + ' 현황';
         
-        if (loggedInRole === 'master') {
-          document.getElementById('btn-boss-manage').style.display = 'inline-block';
-        } else {
-          document.getElementById('btn-boss-manage').style.display = 'none';
-        }
         isFirstLoad = true;
         loadData();
       }
@@ -456,7 +453,7 @@
         }
         editLogs.forEach(function(l) {
           var tr = document.createElement('tr');
-          var badgeColor = l.actionType === '시간수정' ? '#f39c12' : (l.actionType === '시급변경' ? '#2980b9' : '#e74c3c');
+          var badgeColor = l.actionType === '시간수정' ? '#f39c12' : (l.actionType === '시급변경' ? '#2980b9' : (l.actionType.indexOf('계정') === 0 ? '#8e44ad' : '#e74c3c'));
           var html = '<td style="font-size:10px;">' + l.time + '</td>' +
                      '<td style="font-weight:bold; font-size:11px;">' + l.adminName + '</td>' +
                      '<td><span style="background-color:' + badgeColor + '; color:white; padding:2px 6px; border-radius:4px; font-size:9px;">' + l.actionType + '</span></td>' +
@@ -503,31 +500,40 @@
     }
     function closeBossManageModal() { document.getElementById('boss-manage-modal').style.display = 'none'; }
 
-    function loadBossList() {
-      fetch(WEB_APP_URL + '?action=getAdminConfig')
-      .then(res => res.json())
-      .then(data => {
-        var bossList = data.bossList || [];
-        var tbody = document.getElementById('boss-list-tbody');
-        tbody.innerHTML = '';
-        if (bossList.length === 0) {
-          tbody.innerHTML = '<tr><td colspan="2">등록된 사장님이 없습니다.</td></tr>';
-          return;
-        }
-        bossList.forEach(function(b) {
-          var tr = document.createElement('tr');
-          tr.innerHTML = '<td style="font-weight:bold;">' + b.name + '</td>' +
-                         '<td class="action-cell" style="border-bottom:none;"><button class="btn-action btn-edit" onclick="openEditBossModal(\'' + b.name + '\', \'' + b.pw + '\')">수정</button><button class="btn-action btn-del" onclick="deleteBoss(\'' + b.name + '\')">삭제</button></td>';
-          tbody.appendChild(tr);
-        });
-      });
+    function acct(action, extra) {
+      var body = Object.assign({ action: action, authId: loggedInId, authPw: loggedInPw }, extra || {});
+      return fetch(WEB_APP_URL, { method: 'POST', body: JSON.stringify(body) }).then(function(r) { return r.json(); });
+    }
+    function mkBtn(cls, text, fn) {
+      var b = document.createElement('button');
+      b.className = 'btn-action ' + cls; b.textContent = text; b.onclick = fn;
+      return b;
     }
 
-    function openEditBossModal(name, pw) {
+    function loadBossList() {
+      var tbody = document.getElementById('boss-list-tbody');
+      acct('listBosses').then(function(res) {
+        tbody.innerHTML = '';
+        if (!res.success) { tbody.innerHTML = '<tr><td colspan="2">' + esc(res.message) + '</td></tr>'; return; }
+        if (res.bosses.length === 0) { tbody.innerHTML = '<tr><td colspan="2">등록된 사장님이 없습니다.</td></tr>'; return; }
+        res.bosses.forEach(function(name) {
+          var isMe = (name === loggedInId);
+          var tr = document.createElement('tr');
+          tr.innerHTML = '<td style="font-weight:bold;">' + esc(name) + (isMe ? ' (나)' : '') + '</td><td class="action-cell" style="border-bottom:none;"></td>';
+          var cell = tr.lastChild;
+          cell.appendChild(mkBtn('btn-edit', '수정', function() { openEditBossModal(name); }));
+          if (!isMe) cell.appendChild(mkBtn('btn-del', '삭제', function() { deleteBoss(name); }));
+          tbody.appendChild(tr);
+        });
+      })
+      .catch(function() { tbody.innerHTML = '<tr><td colspan="2">불러오기 실패. 다시 시도해주세요.</td></tr>'; });
+    }
+
+    function openEditBossModal(name) {
       currentEditBossName = name;
       document.getElementById('edit-boss-target-label').innerText = '대상 사장님: ' + name;
       document.getElementById('edit-boss-name-input').value = name;
-      document.getElementById('edit-boss-pw-input').value = pw;
+      document.getElementById('edit-boss-pw-input').value = '';
       document.getElementById('edit-boss-modal').style.display = 'flex';
     }
     function closeEditBossModal() {
@@ -536,55 +542,46 @@
     }
 
     function saveEditedBoss() {
+      var target = currentEditBossName;
       var newName = document.getElementById('edit-boss-name-input').value.trim();
       var newPw = document.getElementById('edit-boss-pw-input').value.trim();
-      if (!newName || !newPw) { alert('이름과 비밀번호를 모두 입력해주세요.'); return; }
-
-      fetch(WEB_APP_URL, {
-        method: 'POST',
-        body: JSON.stringify({ action: 'updateBoss', targetName: currentEditBossName, newBossName: newName, newBossPw: newPw })
-      })
-      .then(res => res.json())
-      .then(res => {
+      if (!newName) { alert('이름을 입력해주세요.'); return; }
+      acct('updateBoss', { targetName: target, newBossName: newName, newBossPw: newPw })
+      .then(function(res) {
         alert(res.message);
-        if (res.success) {
-          closeEditBossModal();
-          loadBossList();
+        if (!res.success) return;
+        if (target === loggedInId) {   // 내 계정을 바꾼 경우 로그인 정보 갱신
+          loggedInId = res.newName; loggedInUser = res.newName;
+          if (newPw) loggedInPw = newPw;
+          document.getElementById('admin-title').innerText = '👑 ' + loggedInUser + ' 현황';
         }
-      });
+        closeEditBossModal();
+        loadBossList();
+      })
+      .catch(function() { alert('저장 중 오류가 발생했습니다.'); });
     }
 
     function addBoss() {
       var name = document.getElementById('new-boss-name').value.trim();
       var pw = document.getElementById('new-boss-pw').value.trim();
       if (!name || !pw) { alert('이름과 비밀번호를 입력해주세요.'); return; }
-
-      fetch(WEB_APP_URL, {
-        method: 'POST',
-        body: JSON.stringify({ action: 'addBoss', bossName: name, bossPw: pw })
-      })
-      .then(res => res.json())
-      .then(res => {
+      acct('addBoss', { bossName: name, bossPw: pw })
+      .then(function(res) {
         alert(res.message);
         if (res.success) {
           document.getElementById('new-boss-name').value = '';
           document.getElementById('new-boss-pw').value = '';
           loadBossList();
         }
-      });
+      })
+      .catch(function() { alert('추가 중 오류가 발생했습니다.'); });
     }
 
     function deleteBoss(name) {
       if (!confirm(name + ' 사장님 계정을 삭제하시겠습니까?')) return;
-      fetch(WEB_APP_URL, {
-        method: 'POST',
-        body: JSON.stringify({ action: 'deleteBoss', bossName: name })
-      })
-      .then(res => res.json())
-      .then(res => {
-        alert(res.message);
-        if (res.success) loadBossList();
-      });
+      acct('deleteBoss', { bossName: name })
+      .then(function(res) { alert(res.message); if (res.success) loadBossList(); })
+      .catch(function() { alert('삭제 중 오류가 발생했습니다.'); });
     }
 
     function checkPassword() {
@@ -602,6 +599,8 @@
         if (data.success) {
           loggedInUser = data.name;
           loggedInRole = data.role;
+          loggedInId = loginId;
+          loggedInPw = pw;
           closeLoginModal();
           switchView('admin');
         } else {
@@ -624,7 +623,7 @@
       .then(res => res.json())
       .then(res => {
         alert(res.message);
-        if (res.success) closePwModal();
+        if (res.success) { loggedInPw = newPw.trim(); closePwModal(); }
       });
     }
 
