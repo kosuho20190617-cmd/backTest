@@ -898,8 +898,7 @@
     }
 
     function loadWages(cb) {
-      fetch(WEB_APP_URL + '?action=getWages')
-        .then(function(res) { return res.json(); })
+      acct('getWages')
         .then(function(data) {
           wageCache = data.wages || {};
           try { localStorage.setItem('wageCache', JSON.stringify(wageCache)); } catch (e) {}
@@ -970,11 +969,7 @@
       if (!name) { alert('직원을 선택해주세요.'); return; }
       if (!document.getElementById('wage-input').value || isNaN(wage) || wage <= 0) { alert('시급을 올바르게 입력해주세요.'); return; }
 
-      fetch(WEB_APP_URL, {
-        method: 'POST',
-        body: JSON.stringify({ action: 'saveWage', name: name, wage: wage, adminName: loggedInUser })
-      })
-      .then(function(res) { return res.json(); })
+      acct('saveWage', { name: name, wage: wage })
       .then(function(res) {
         alert(res.message);
         if (res.success) {
