@@ -146,6 +146,10 @@
           <option value="month">월급</option>
         </select>
       </div>
+      <div class="pay-row" id="wage-payday-row" style="display:none;">
+        <span style="font-size:12px;color:#444;white-space:nowrap;">정산 시작일 (매월)</span>
+        <select id="wage-payday-select"></select>
+      </div>
       <div class="pay-row">
         <input type="number" id="wage-input" placeholder="시급 (원)" inputmode="numeric" min="0">
         <button class="pay-btn" onclick="saveWage()">급여 저장</button>
@@ -170,7 +174,7 @@
       <div class="pay-period" id="pay-period-label"></div>
       <div id="pay-result"></div>
       <div class="pay-note">
-        ※ 시급제 = 시급 × 근무시간(분 단위, 원 미만 반올림) / 일급제 = 일급 × 근무일수 / 주급제 = 주급 × 지급 주수(월~일 기준, 일요일이 속한 달에 반영) / 월급제 = 해당 월에 근무 기록이 있으면 월급 지급. 퇴근 기록이 없는 건은 제외됩니다.<br>
+        ※ 시급제 = 시급 × 근무시간(분 단위, 원 미만 반올림) / 일급제 = 일급 × 근무일수 / 주급제 = 주급 × 지급 주수(월~일 기준, 일요일이 속한 달에 반영) / 월급제 = 정산 기간(직원별 정산 시작일 ~ 다음 달 전날, 기본은 1일~말일)에 근무 기록이 있으면 월급 지급. 월별 보기에서 고른 달은 정산 기간이 시작되는 달입니다. 퇴근 기록이 없는 건은 제외됩니다.<br>
         ※ 주휴수당(시급제에만 적용) = 해당 주(월~일) 근무시간이 15시간 이상일 때 (주 근무시간 ÷ 40 × 8시간, 최대 8시간) × 시급. 실제 근무기록 기준 예상 금액이며, 소정근로일 개근 여부는 반영하지 않습니다.<br>
         ※ 월급에는 그 달에 끝나는 주(일요일이 그 달인 주)의 주휴수당이 합산됩니다.
       </div>
@@ -968,14 +972,19 @@
     function normWage(n) {
       var v = wageCache[n];
       if (v === undefined || v === null) return null;
-      if (typeof v === 'number') return { type: 'hour', amount: v };   // 예전 데이터 = 시급
-      return { type: v.type || 'hour', amount: Number(v.amount) };
+      if (typeof v === 'number') return { type: 'hour', amount: v, payDay: 1 };   // 예전 데이터 = 시급
+      return { type: v.type || 'hour', amount: Number(v.amount), payDay: Number(v.payDay) || 1 };
     }
     var WAGE_LABEL = { hour: '시급', day: '일급', week: '주급', month: '월급' };
 
     function onWageNameChange() {
+      var pdSel = document.getElementById('wage-payday-select');
+      if (!pdSel.options.length) {
+        for (var d = 1; d <= 31; d++) pdSel.innerHTML += '<option value="' + d + '">' + d + '일' + (d === 1 ? ' (1일~말일)' : '') + '</option>';
+      }
       var name = document.getElementById('wage-name-select').value;
       var w = name ? normWage(name) : null;
+      pdSel.value = w ? w.payDay : 1;
       document.getElementById('wage-type-select').value = w ? w.type : 'hour';
       document.getElementById('wage-input').value = w ? w.amount : '';
       onWageTypeChange();
@@ -983,6 +992,7 @@
     function onWageTypeChange() {
       var t = document.getElementById('wage-type-select').value;
       document.getElementById('wage-input').placeholder = WAGE_LABEL[t] + ' (원)';
+      document.getElementById('wage-payday-row').style.display = (t === 'month') ? 'flex' : 'none';
     }
 
     function saveWage() {
@@ -993,11 +1003,12 @@
       if (!name) { alert('직원을 선택해주세요.'); return; }
       if (!raw || isNaN(amount) || amount <= 0) { alert(WAGE_LABEL[type] + ' 금액을 올바르게 입력해주세요.'); return; }
 
-      acct('saveWage', { name: name, wage: amount, wageType: type })
+      var payDay = (type === 'month') ? Number(document.getElementById('wage-payday-select').value) : 1;
+      acct('saveWage', { name: name, wage: amount, wageType: type, payDay: payDay })
       .then(function(res) {
         alert(res.message);
         if (res.success) {
-          wageCache[name] = { type: type, amount: amount };
+          wageCache[name] = { type: type, amount: amount, payDay: payDay };
           try { localStorage.setItem('wageCache', JSON.stringify(wageCache)); } catch (e) {}
           renderPayroll();
         }
@@ -1018,6 +1029,17 @@
     function setPayToday() {
       document.getElementById('pay-date').value = fmtDate(new Date());
       renderPayroll();
+    }
+
+    // 월급제 정산 기간: 선택한 달의 정산 시작일 ~ 다음 달 시작일 전날 (31일 등은 짧은 달의 말일로 보정)
+    function cycleRange(ym, day) {
+      var y = +ym.substring(0, 4), m = +ym.substring(5, 7);
+      var dim = function(yy, mm) { return new Date(yy, mm, 0).getDate(); };
+      var start = new Date(y, m - 1, Math.min(day, dim(y, m)));
+      var ny = (m === 12) ? y + 1 : y, nm = (m === 12) ? 1 : m + 1;
+      var end = new Date(ny, nm - 1, Math.min(day, dim(ny, nm)));
+      end.setDate(end.getDate() - 1);
+      return { start: fmtDate(start), end: fmtDate(end) };
     }
 
     function calcPayroll() {
@@ -1043,14 +1065,31 @@
         inPeriod = function(d) { return d.substring(0, 7) === ym; };
       }
 
+      var cycleOf = function(n) {
+        var w = normWage(n);
+        return (w && w.type === 'month' && w.payDay > 1) ? cycleRange(ym, w.payDay) : null;
+      };
+
       // 기간 내 근무 분 / 근무일
       rawDataCache.records.forEach(function(r) {
         var m = recMinutes(r);
         if (!m || !r.date || !inPeriod(r.date)) return;
+        if (payMode === 'month' && cycleOf(r.name)) return;   // 정산 시작일이 따로 있는 월급제는 아래에서 계산
         if (!rows[r.name]) rows[r.name] = { name: r.name, minutes: 0, holiday: 0, days: {} };
         rows[r.name].minutes += m;
         rows[r.name].days[r.date] = true;
       });
+
+      if (payMode === 'month') {
+        rawDataCache.records.forEach(function(r) {
+          var cy = cycleOf(r.name), m = recMinutes(r);
+          if (!cy || !m || !r.date || r.date < cy.start || r.date > cy.end) return;
+          if (!rows[r.name]) rows[r.name] = { name: r.name, minutes: 0, holiday: 0, days: {} };
+          rows[r.name].minutes += m;
+          rows[r.name].days[r.date] = true;
+          rows[r.name].range = cy;
+        });
+      }
 
       // 일요일이 해당 월에 속하는 주 개수 (주급제 월간 계산 / 주휴수당 기준)
       var weeksIn = function(n) {
@@ -1140,6 +1179,7 @@
         } else {
           if (r.type === 'day') html += ln('근무일수', r.dayCount + '일');
           if (r.type === 'week' && payMode === 'month') html += ln('지급 주수', r.unitCount + '주');
+          if (r.range) html += ln('정산기간', r.range.start + ' ~ ' + r.range.end);
           html += ln('근무시간', fmtMin(r.minutes));
           if (r.note) html += '<div class="pay-line"><span style="color:#888;">' + esc(r.note) + '</span></div>';
         }
