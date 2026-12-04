@@ -139,15 +139,23 @@
     <div class="pay-box">
       <div class="pay-row">
         <select id="wage-name-select" onchange="onWageNameChange()"></select>
-        <input type="number" id="wage-input" placeholder="시급 (원)" inputmode="numeric" min="0">
-        <button class="pay-btn" onclick="saveWage()">시급 저장</button>
+        <select id="wage-type-select" onchange="onWageTypeChange()">
+          <option value="hour">시급</option>
+          <option value="day">일급</option>
+          <option value="week">주급</option>
+          <option value="month">월급</option>
+        </select>
       </div>
-      <label class="pay-check"><input type="checkbox" id="holiday-toggle" checked onchange="renderPayroll()">주휴수당 포함 (주 15시간 이상 근무 시 자동 계산)</label>
+      <div class="pay-row">
+        <input type="number" id="wage-input" placeholder="시급 (원)" inputmode="numeric" min="0">
+        <button class="pay-btn" onclick="saveWage()">급여 저장</button>
+      </div>
+      <label class="pay-check"><input type="checkbox" id="holiday-toggle" checked onchange="renderPayroll()">주휴수당 포함 (시급제만 · 주 15시간 이상 근무 시 자동 계산)</label>
 
       <div class="pay-tabs">
-        <button class="pay-tab active" id="pay-tab-day" onclick="setPayMode('day')">일급</button>
-        <button class="pay-tab" id="pay-tab-week" onclick="setPayMode('week')">주급</button>
-        <button class="pay-tab" id="pay-tab-month" onclick="setPayMode('month')">월급</button>
+        <button class="pay-tab active" id="pay-tab-day" onclick="setPayMode('day')">일별</button>
+        <button class="pay-tab" id="pay-tab-week" onclick="setPayMode('week')">주별</button>
+        <button class="pay-tab" id="pay-tab-month" onclick="setPayMode('month')">월별</button>
       </div>
 
       <div class="pay-row" id="pay-filter-date">
@@ -162,8 +170,8 @@
       <div class="pay-period" id="pay-period-label"></div>
       <div id="pay-result"></div>
       <div class="pay-note">
-        ※ 급여 = 시급 × 근무시간 (분 단위 계산, 원 미만 반올림). 퇴근 기록이 없는 건은 제외됩니다.<br>
-        ※ 주휴수당 = 해당 주(월~일) 근무시간이 15시간 이상일 때 (주 근무시간 ÷ 40 × 8시간, 최대 8시간) × 시급. 실제 근무기록 기준 예상 금액이며, 소정근로일 개근 여부는 반영하지 않습니다.<br>
+        ※ 시급제 = 시급 × 근무시간(분 단위, 원 미만 반올림) / 일급제 = 일급 × 근무일수 / 주급제 = 주급 × 지급 주수(월~일 기준, 일요일이 속한 달에 반영) / 월급제 = 해당 월에 근무 기록이 있으면 월급 지급. 퇴근 기록이 없는 건은 제외됩니다.<br>
+        ※ 주휴수당(시급제에만 적용) = 해당 주(월~일) 근무시간이 15시간 이상일 때 (주 근무시간 ÷ 40 × 8시간, 최대 8시간) × 시급. 실제 근무기록 기준 예상 금액이며, 소정근로일 개근 여부는 반영하지 않습니다.<br>
         ※ 월급에는 그 달에 끝나는 주(일요일이 그 달인 주)의 주휴수당이 합산됩니다.
       </div>
     </div>
@@ -453,7 +461,7 @@
         }
         editLogs.forEach(function(l) {
           var tr = document.createElement('tr');
-          var badgeColor = l.actionType === '시간수정' ? '#f39c12' : (l.actionType === '시급변경' ? '#2980b9' : (l.actionType.indexOf('계정') === 0 ? '#8e44ad' : '#e74c3c'));
+          var badgeColor = l.actionType === '시간수정' ? '#f39c12' : ((l.actionType === '시급변경' || l.actionType === '급여변경') ? '#2980b9' : (l.actionType.indexOf('계정') === 0 ? '#8e44ad' : '#e74c3c'));
           var html = '<td style="font-size:10px;">' + l.time + '</td>' +
                      '<td style="font-weight:bold; font-size:11px;">' + l.adminName + '</td>' +
                      '<td><span style="background-color:' + badgeColor + '; color:white; padding:2px 6px; border-radius:4px; font-size:9px;">' + l.actionType + '</span></td>' +
@@ -957,23 +965,39 @@
       renderPayroll();
     }
 
+    function normWage(n) {
+      var v = wageCache[n];
+      if (v === undefined || v === null) return null;
+      if (typeof v === 'number') return { type: 'hour', amount: v };   // 예전 데이터 = 시급
+      return { type: v.type || 'hour', amount: Number(v.amount) };
+    }
+    var WAGE_LABEL = { hour: '시급', day: '일급', week: '주급', month: '월급' };
+
     function onWageNameChange() {
       var name = document.getElementById('wage-name-select').value;
-      var input = document.getElementById('wage-input');
-      input.value = (name && wageCache[name] !== undefined) ? wageCache[name] : '';
+      var w = name ? normWage(name) : null;
+      document.getElementById('wage-type-select').value = w ? w.type : 'hour';
+      document.getElementById('wage-input').value = w ? w.amount : '';
+      onWageTypeChange();
+    }
+    function onWageTypeChange() {
+      var t = document.getElementById('wage-type-select').value;
+      document.getElementById('wage-input').placeholder = WAGE_LABEL[t] + ' (원)';
     }
 
     function saveWage() {
       var name = document.getElementById('wage-name-select').value;
-      var wage = Number(document.getElementById('wage-input').value);
+      var type = document.getElementById('wage-type-select').value;
+      var raw = document.getElementById('wage-input').value;
+      var amount = Number(raw);
       if (!name) { alert('직원을 선택해주세요.'); return; }
-      if (!document.getElementById('wage-input').value || isNaN(wage) || wage <= 0) { alert('시급을 올바르게 입력해주세요.'); return; }
+      if (!raw || isNaN(amount) || amount <= 0) { alert(WAGE_LABEL[type] + ' 금액을 올바르게 입력해주세요.'); return; }
 
-      acct('saveWage', { name: name, wage: wage })
+      acct('saveWage', { name: name, wage: amount, wageType: type })
       .then(function(res) {
         alert(res.message);
         if (res.success) {
-          wageCache[name] = wage;
+          wageCache[name] = { type: type, amount: amount };
           try { localStorage.setItem('wageCache', JSON.stringify(wageCache)); } catch (e) {}
           renderPayroll();
         }
@@ -1003,6 +1027,7 @@
       var label = '';
       var inPeriod;
       var selDate = document.getElementById('pay-date').value;
+      var ym = document.getElementById('pay-year-select').value + '-' + document.getElementById('pay-month-select').value;
 
       if (payMode === 'day') {
         if (!selDate) return { label: '', rows: [] };
@@ -1014,36 +1039,65 @@
         label = korDate(ws) + ' ~ ' + korDate(we);
         inPeriod = function(d) { return d >= ws && d <= we; };
       } else {
-        var ym = document.getElementById('pay-year-select').value + '-' + document.getElementById('pay-month-select').value;
         label = ym.substring(0, 4) + '년 ' + parseInt(ym.substring(5, 7), 10) + '월';
         inPeriod = function(d) { return d.substring(0, 7) === ym; };
       }
 
-      // 기간 내 근무 분
+      // 기간 내 근무 분 / 근무일
       rawDataCache.records.forEach(function(r) {
         var m = recMinutes(r);
         if (!m || !r.date || !inPeriod(r.date)) return;
-        if (!rows[r.name]) rows[r.name] = { name: r.name, minutes: 0, holiday: 0 };
+        if (!rows[r.name]) rows[r.name] = { name: r.name, minutes: 0, holiday: 0, days: {} };
         rows[r.name].minutes += m;
+        rows[r.name].days[r.date] = true;
       });
 
-      var list = Object.keys(rows).sort().map(function(n) {
-        var row = rows[n];
-        var wage = wageCache[n];
-        row.hasWage = (wage !== undefined && wage > 0);
-        row.wage = row.hasWage ? Number(wage) : 0;
-        row.base = row.hasWage ? Math.round(row.wage * row.minutes / 60) : 0;
+      // 일요일이 해당 월에 속하는 주 개수 (주급제 월간 계산 / 주휴수당 기준)
+      var weeksIn = function(n) {
+        var cnt = 0, wk = weekly[n] || {};
+        for (var s in wk) { if (addDays(s, 6).substring(0, 7) === ym) cnt++; }
+        return cnt;
+      };
+      if (payMode === 'month') {   // 주급제는 월 경계 주 때문에 기록이 없어도 지급 대상일 수 있음
+        for (var nm in weekly) {
+          var w0 = normWage(nm);
+          if (w0 && w0.type === 'week' && !rows[nm] && weeksIn(nm) > 0) rows[nm] = { name: nm, minutes: 0, holiday: 0, days: {} };
+        }
+      }
 
-        // 주휴수당
-        if (row.hasWage && includeHoliday && payMode !== 'day') {
+      var list = Object.keys(rows).sort().map(function(n) {
+        var row = rows[n], w = normWage(n);
+        row.hasWage = !!(w && w.amount > 0);
+        row.type = row.hasWage ? w.type : 'hour';
+        row.wage = row.hasWage ? w.amount : 0;
+        row.dayCount = Object.keys(row.days).length;
+        row.base = 0; row.unitCount = 0; row.note = '';
+
+        if (row.hasWage) {
           var wk = weekly[n] || {};
-          if (payMode === 'week') {
-            row.holiday = holidayPay(row.wage, wk[weekStartOf(selDate)] || 0);
-          } else {
-            var ym2 = document.getElementById('pay-year-select').value + '-' + document.getElementById('pay-month-select').value;
-            for (var ws2 in wk) {
-              if (addDays(ws2, 6).substring(0, 7) === ym2) row.holiday += holidayPay(row.wage, wk[ws2]);
+          if (row.type === 'hour') {
+            row.base = Math.round(row.wage * row.minutes / 60);
+            if (includeHoliday && payMode !== 'day') {
+              if (payMode === 'week') {
+                row.holiday = holidayPay(row.wage, wk[weekStartOf(selDate)] || 0);
+              } else {
+                for (var ws2 in wk) {
+                  if (addDays(ws2, 6).substring(0, 7) === ym) row.holiday += holidayPay(row.wage, wk[ws2]);
+                }
+              }
             }
+          } else if (row.type === 'day') {
+            row.unitCount = row.dayCount;
+            row.base = row.wage * row.unitCount;
+          } else if (row.type === 'week') {
+            if (payMode === 'week') row.unitCount = (wk[weekStartOf(selDate)] || 0) > 0 ? 1 : 0;
+            else if (payMode === 'month') row.unitCount = weeksIn(n);
+            else row.note = '주급제는 주별·월별 보기에서 지급액이 계산됩니다.';
+            row.base = row.wage * row.unitCount;
+          } else {
+            if (payMode === 'month') row.unitCount = row.dayCount > 0 ? 1 : 0;
+            else row.note = '월급제는 월별 보기에서 지급액이 계산됩니다.';
+            row.base = row.wage * row.unitCount;
           }
         }
         row.total = row.base + row.holiday;
@@ -1064,33 +1118,39 @@
         return;
       }
 
-      var showHoliday = (payMode !== 'day') && document.getElementById('holiday-toggle').checked;
+      var holidayOn = (payMode !== 'day') && document.getElementById('holiday-toggle').checked;
+      var ln = function(a, b) { return '<div class="pay-line"><span>' + a + '</span><b>' + b + '</b></div>'; };
       var html = '';
-      var totalMin = 0, totalBase = 0, totalHoliday = 0, totalAll = 0;
+      var totalMin = 0, totalBase = 0, totalHoliday = 0, totalAll = 0, anyHour = false;
 
       res.rows.forEach(function(r) {
         totalMin += r.minutes;
         html += '<div class="pay-card"><div class="pay-card-title">' + esc(r.name) + '</div>';
         if (!r.hasWage) {
-          html += '<div class="pay-line"><span>근무시간</span><b>' + fmtMin(r.minutes) + '</b></div>' +
-                  '<div class="pay-line"><span>시급</span><b style="color:#e2584d;">미입력 (위에서 시급을 저장해주세요)</b></div></div>';
+          html += ln('근무시간', fmtMin(r.minutes)) +
+                  '<div class="pay-line"><span>급여</span><b style="color:#e2584d;">미입력 (위에서 급여를 저장해주세요)</b></div></div>';
           return;
         }
         totalBase += r.base; totalHoliday += r.holiday; totalAll += r.total;
-        html += '<div class="pay-line"><span>시급</span><b>' + fmtWon(r.wage) + '</b></div>' +
-                '<div class="pay-line"><span>근무시간</span><b>' + fmtMin(r.minutes) + '</b></div>' +
-                '<div class="pay-line"><span>기본급</span><b>' + fmtWon(r.base) + '</b></div>';
-        if (showHoliday) {
-          html += '<div class="pay-line"><span>주휴수당</span><b>' + fmtWon(r.holiday) + '</b></div>';
+        html += ln(WAGE_LABEL[r.type], fmtWon(r.wage));
+        if (r.type === 'hour') {
+          anyHour = true;
+          html += ln('근무시간', fmtMin(r.minutes)) + ln('기본급', fmtWon(r.base));
+          if (holidayOn) html += ln('주휴수당', fmtWon(r.holiday));
+        } else {
+          if (r.type === 'day') html += ln('근무일수', r.dayCount + '일');
+          if (r.type === 'week' && payMode === 'month') html += ln('지급 주수', r.unitCount + '주');
+          html += ln('근무시간', fmtMin(r.minutes));
+          if (r.note) html += '<div class="pay-line"><span style="color:#888;">' + esc(r.note) + '</span></div>';
         }
         html += '<div class="pay-line sum"><span>합계</span><b>' + fmtWon(r.total) + '</b></div></div>';
       });
 
       if (res.rows.length > 1) {
         html += '<div class="pay-card total"><div class="pay-card-title">전체 합계</div>' +
-                '<div class="pay-line"><span>총 근무시간</span><b>' + fmtMin(totalMin) + '</b></div>' +
-                '<div class="pay-line"><span>기본급 합계</span><b>' + fmtWon(totalBase) + '</b></div>' +
-                (showHoliday ? '<div class="pay-line"><span>주휴수당 합계</span><b>' + fmtWon(totalHoliday) + '</b></div>' : '') +
+                ln('총 근무시간', fmtMin(totalMin)) +
+                ln('급여 합계', fmtWon(totalBase)) +
+                (holidayOn && anyHour ? ln('주휴수당 합계', fmtWon(totalHoliday)) : '') +
                 '<div class="pay-line sum"><span>총 지급액</span><b>' + fmtWon(totalAll) + '</b></div></div>';
       }
       box.innerHTML = html;
